@@ -93,6 +93,9 @@ python -m venv .venv
 **Linux / macOS:**
 ```bash
 source .venv/bin/activate
+
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
 ```
 
 ### 2. Configurar Variables de Entorno
