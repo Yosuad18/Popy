@@ -5,6 +5,8 @@ Los descuentos se filtran programáticamente por fecha de vigencia.
 """
 
 import os
+import re
+import unicodedata
 from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI
 from langchain_core.prompts import ChatPromptTemplate
@@ -16,6 +18,12 @@ from app.data.restaurant_data import COLLECTIONS, today_iso
 load_dotenv()
 
 N_RESULTS_PER_COLLECTION = 3
+
+
+def _asks_for_full_menu(query: str) -> bool:
+    normalized = unicodedata.normalize("NFKD", query.lower())
+    normalized = "".join(char for char in normalized if not unicodedata.combining(char))
+    return bool(re.search(r"\b(?:menu|carta)\b", normalized))
 
 
 def get_collection(name: str):
@@ -52,9 +60,27 @@ def _collect_hits(query: str) -> list[dict]:
     """Consulta las 4 colecciones; descuentos solo con vigencia actual (filtro en Python)."""
     today = today_iso()
     all_hits: list[dict] = []
+    full_menu_requested = _asks_for_full_menu(query)
 
     for name in COLLECTIONS.keys():
-        if name == "Descuentos":
+        if name == "Menu" and full_menu_requested:
+            collection = get_collection(name)
+            results = collection.get(include=["documents", "metadatas"])
+            menu_hits = [
+                {
+                    "collection": name,
+                    "document": doc,
+                    "metadata": meta or {},
+                    "distance": 0.0,
+                }
+                for doc, meta in zip(
+                    results.get("documents") or [],
+                    results.get("metadatas") or [],
+                )
+            ]
+            menu_hits.sort(key=lambda hit: hit["metadata"].get("item_id", 0))
+            all_hits.extend(menu_hits)
+        elif name == "Descuentos":
             # Chroma $lte/$gte solo acepta números; filtramos fechas ISO en Python
             collection = get_collection(name)
             results = collection.get(include=["documents", "metadatas"])
@@ -120,6 +146,12 @@ def ask_popy_bot(query: str) -> str:
     hits = _collect_hits(query)
     if not hits:
         return "No se encontraron coincidencias en el menú, usuarios, pedidos o descuentos."
+
+    if _asks_for_full_menu(query):
+        menu_hits = [hit for hit in hits if hit["collection"] == "Menu"]
+        if menu_hits:
+            items = "\n".join(f"- {hit['document']}" for hit in menu_hits)
+            return f"Menú completo:\n{items}"
 
     context_parts = []
     for h in hits:
