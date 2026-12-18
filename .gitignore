@@ -12,6 +12,9 @@ ENV/
 # Environment Variables
 .env
 
+# Local vector database
+.chroma/
+
 # Testing & Coverage
 .pytest_cache/
 .coverage
