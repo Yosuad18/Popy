@@ -1,4 +1,4 @@
-"""Ingesta y búsqueda multi-colección en Chroma Cloud (Popy restaurante)."""
+"""Ingesta y búsqueda multi-colección en Chroma local (Popy restaurante)."""
 
 from typing import List, Dict, Any
 

@@ -114,7 +114,7 @@ DEBUG=True
 
 #### Opción A: Servidor Web FastAPI
 ```bash
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 - **Demo Web**: [http://127.0.0.1:8000/demo](http://127.0.0.1:8000/demo)
 - **Documentación Swagger**: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)

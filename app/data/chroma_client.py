@@ -1,10 +1,11 @@
 """Cliente local de ChromaDB con una funcion de embeddings predeterminada."""
 
-from dotenv import load_dotenv
-
-import chromadb
 import hashlib
 import math
+
+import chromadb
+from chromadb.api.types import Documents, EmbeddingFunction, Embeddings
+from dotenv import load_dotenv
 
 load_dotenv()
 
@@ -12,10 +13,13 @@ _embedding_function = None
 _client = None
 
 
-class LocalHashEmbeddingFunction:
+class LocalHashEmbeddingFunction(EmbeddingFunction[Documents]):
     """Generates deterministic dense vectors without external APIs or model downloads."""
 
-    def __call__(self, input):
+    def __init__(self) -> None:
+        pass
+
+    def __call__(self, input: Documents) -> Embeddings:
         documents = list(input)
         vectors = []
         dimension = 128
@@ -32,14 +36,18 @@ class LocalHashEmbeddingFunction:
             vectors.append(vector)
         return vectors
 
-    def name(self):
+    def embed_query(self, input: Documents) -> Embeddings:
+        return self(input)
+
+    @staticmethod
+    def name() -> str:
         return "popy_local_hash"
 
-    def get_config(self):
+    def get_config(self) -> dict:
         return {}
 
     @staticmethod
-    def build_from_config(config):
+    def build_from_config(config: dict) -> "LocalHashEmbeddingFunction":
         return LocalHashEmbeddingFunction()
 
 

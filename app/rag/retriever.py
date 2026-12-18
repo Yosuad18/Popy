@@ -1,4 +1,4 @@
-"""Retriever RAG multi-colección contra Chroma Cloud (Popy restaurante).
+"""Retriever RAG multi-colección contra Chroma local (Popy restaurante).
 
 Colecciones: menu, usuarios, pedidos, descuentos (embeddings Qwen).
 Los descuentos se filtran programáticamente por fecha de vigencia.
@@ -19,7 +19,7 @@ N_RESULTS_PER_COLLECTION = 3
 
 
 def get_collection(name: str):
-    """Returns a restaurant collection with Qwen embeddings (Chroma Cloud)."""
+    """Returns a restaurant collection with local embeddings."""
     client = get_chroma_client()
     return client.get_or_create_collection(
         name=name,
@@ -54,25 +54,22 @@ def _collect_hits(query: str) -> list[dict]:
     all_hits: list[dict] = []
 
     for name in COLLECTIONS.keys():
-        try:
-            if name == "Descuentos":
-                # Chroma $lte/$gte solo acepta números; filtramos fechas ISO en Python
-                collection = get_collection(name)
-                results = collection.get(include=["documents", "metadatas"])
-                docs = results.get("documents") or []
-                metas = results.get("metadatas") or []
-                for doc, meta in zip(docs, metas):
-                    if meta.get("fecha_inicio", "") <= today <= meta.get("fecha_fin", "9999-99-99"):
-                        all_hits.append({
-                            "collection": name,
-                            "document": doc,
-                            "metadata": meta,
-                            "distance": 0.0,
-                        })
-            else:
-                all_hits.extend(_query_collection(name, query))
-        except Exception:
-            continue
+        if name == "Descuentos":
+            # Chroma $lte/$gte solo acepta números; filtramos fechas ISO en Python
+            collection = get_collection(name)
+            results = collection.get(include=["documents", "metadatas"])
+            docs = results.get("documents") or []
+            metas = results.get("metadatas") or []
+            for doc, meta in zip(docs, metas):
+                if meta.get("fecha_inicio", "") <= today <= meta.get("fecha_fin", "9999-99-99"):
+                    all_hits.append({
+                        "collection": name,
+                        "document": doc,
+                        "metadata": meta,
+                        "distance": 0.0,
+                    })
+        else:
+            all_hits.extend(_query_collection(name, query))
 
     all_hits.sort(key=lambda h: h["distance"])
     return all_hits
@@ -106,7 +103,7 @@ def _extract_item_id(query: str) -> int | None:
 
 
 def ask_popy_bot(query: str) -> str:
-    """Consulta semántica a las colecciones de Chroma Cloud y responde con el LLM."""
+    """Consulta semántica a las colecciones de Chroma local y responde con el LLM."""
     item_id = _extract_item_id(query)
     if item_id is not None:
         try:
