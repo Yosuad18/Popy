@@ -6,12 +6,32 @@ const EMOJIS = {
   view_cart: '🛒',
   remove_from_cart: '🗑️',
   place_order: '🛍️',
+  pay_with_wompi: '💳',
   get_order_status: '📦',
   search_knowledge: '📚',
 };
 
 function getToolEmoji(name) {
   return EMOJIS[name] || '🛠️';
+}
+
+function renderWithLinks(text) {
+  const parts = String(text || '…').split(/(https?:\/\/[^\s]+)/g);
+  return parts.map((part, i) =>
+    /^https?:\/\//.test(part) ? (
+      <a
+        key={i}
+        href={part}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-[#b45309] underline font-medium hover:text-[#92400e]"
+      >
+        {part}
+      </a>
+    ) : (
+      part
+    )
+  );
 }
 
 function BotContent({ message }) {
@@ -38,7 +58,7 @@ function BotContent({ message }) {
     );
   }
 
-  return <span>{message.content || '…'}</span>;
+  return <span>{renderWithLinks(message.content)}</span>;
 }
 
 export default function Message({ message }) {

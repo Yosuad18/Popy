@@ -28,5 +28,23 @@ class Settings(BaseSettings):
     OPENAI_MODEL: str = "gpt-4o-mini"
     OPENAI_TEMPERATURE: float = 0.7
 
+    # Wompi (MCP: @codespar/mcp-wompi)
+    WOMPI_PUBLIC_KEY: Optional[str] = None
+    WOMPI_PRIVATE_KEY: Optional[str] = None
+    WOMPI_INTEGRITY_SECRET: Optional[str] = None
+    WOMPI_EVENTS_SECRET: Optional[str] = None
+    WOMPI_ENV: str = "sandbox"  # sandbox | production
+    WOMPI_MCP_COMMAND: Optional[str] = None
+    WOMPI_MCP_PACKAGE: str = "@codespar/mcp-wompi"
+    WOMPI_CHECKOUT_BASE_URL: str = "https://checkout.wompi.co/l"
+
+    @property
+    def wompi_is_sandbox(self) -> bool:
+        return self.WOMPI_ENV.lower() != "production"
+
+    @property
+    def wompi_is_configured(self) -> bool:
+        return bool(self.WOMPI_PUBLIC_KEY and self.WOMPI_PRIVATE_KEY)
+
 
 settings = Settings()

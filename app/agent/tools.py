@@ -1,11 +1,16 @@
 """Herramientas del restaurante Popy que el agente LangGraph puede invocar."""
 
+import asyncio
+import concurrent.futures
+import time
 from typing import Dict, List
 from langchain_core.tools import tool
 from langchain_core.runnables import RunnableConfig
 
 # Importamos la función RAG multi-colección de Chroma Cloud
 from app.rag.retriever import ask_popy_bot
+from app.config import settings
+from app.services.wompi_mcp import create_payment_link
 
 # Almacén de carritos en memoria, keyed por thread_id/sesión
 _CART_STORAGE: Dict[str, List[dict]] = {}
@@ -13,6 +18,47 @@ _CART_STORAGE: Dict[str, List[dict]] = {}
 # Almacén de pedidos en memoria, keyed por order_id
 _ORDER_STORAGE: Dict[str, dict] = {}
 _ORDER_COUNTER = 1000
+
+# Relación link de pago de Wompi -> order_id, y deduplicación de eventos webhook
+_PAYMENT_LINK_ORDERS: Dict[str, str] = {}
+_PROCESSED_WOMPI_EVENTS: set[str] = set()
+
+
+def _run_async(coro):
+    """Ejecuta una corutina tanto desde contexto síncrono como async."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coro).result()
+
+
+def _generate_checkout(order: dict) -> str:
+    """Genera el Web Checkout de Wompi vía MCP para un pedido existente."""
+    order_id = order["order_id"]
+    amount_in_cents = round(float(order["total"]) * 100)
+
+    if not settings.wompi_is_configured:
+        order["payment_error"] = "Credenciales de Wompi no configuradas en .env"
+        return "⚠️ Wompi no está configurado todavía (faltan WOMPI_PUBLIC_KEY / WOMPI_PRIVATE_KEY)."
+
+    try:
+        link = _run_async(create_payment_link(
+            order_id=order_id,
+            amount_in_cents=amount_in_cents,
+            description=f"Pedido {order_id} - Restaurante Popy",
+        ))
+    except Exception as exc:
+        order["payment_error"] = str(exc)
+        return f"⚠️ No se pudo generar el enlace de pago en Wompi: {exc}"
+
+    order["payment_link_id"] = link["id"]
+    order["payment_url"] = link["url"]
+    order["amount_in_cents"] = amount_in_cents
+    order.pop("payment_error", None)
+    _PAYMENT_LINK_ORDERS[link["id"]] = order_id
+    return link["url"]
 
 
 def _get_cart(thread_id: str) -> List[dict]:
@@ -102,7 +148,7 @@ def remove_from_cart(product_name: str, config: RunnableConfig) -> str:
 
 @tool
 def place_order(config: RunnableConfig) -> str:
-    """Realiza el pedido con los productos actuales del carrito y genera la confirmación."""
+    """Realiza el pedido con los productos del carrito y genera el cobro en Wompi (Web Checkout)."""
     global _ORDER_COUNTER
     thread_id = config.get("configurable", {}).get("thread_id", "default")
     cart = _get_cart(thread_id)
@@ -111,23 +157,57 @@ def place_order(config: RunnableConfig) -> str:
 
     total = _cart_total(cart)
     _ORDER_COUNTER += 1
-    order_id = f"ORD-{_ORDER_COUNTER}"
-    
-    _ORDER_STORAGE[order_id] = {
+    order_id = f"ORD-{int(time.time())}-{_ORDER_COUNTER}"
+
+    order = {
         "order_id": order_id,
         "items": [dict(item) for item in cart],
         "total": round(total, 2),
-        "status": "Procesando",
+        "amount_in_cents": round(total * 100),
+        "status": "Pendiente de pago",
+        "payment_link_id": None,
+        "payment_url": None,
+        "wompi_status": None,
+        "transaction_id": None,
+        "thread_id": thread_id,
     }
+    _ORDER_STORAGE[order_id] = order
     _CART_STORAGE[thread_id] = []
-    
-    return (
-        f"✅ ¡Pedido {order_id} confirmado!\n"
-        f"   Total: ${total:.2f}\n"
-        f"   Estado: {_ORDER_STORAGE[order_id]['status']}\n"
-        f"   Recibirás la confirmación de envío pronto.\n"
-        f"   Tu carrito ahora está vacío."
-    )
+
+    payment_url = _generate_checkout(order)
+    lines = [
+        f"✅ ¡Pedido {order_id} creado!",
+        f"   Total: ${order['total']:.2f} COP ({order['amount_in_cents']} centavos)",
+        f"   Estado: {order['status']}",
+    ]
+    if order.get("payment_url"):
+        lines.append(f"   💳 Paga con Wompi: {payment_url}")
+        lines.append("   Tu pago se confirmará automáticamente cuando Wompi notifique el resultado.")
+    else:
+        lines.append(f"   {payment_url}")
+        lines.append(f"   Puedes pedirme «generar enlace de pago para {order_id}» cuando esté listo.")
+    lines.append("   Tu carrito ahora está vacío.")
+    return "\n".join(lines)
+
+
+@tool
+def pay_with_wompi(order_id: str) -> str:
+    """Genera o vuelve a enviar el enlace de pago de Wompi para un pedido existente."""
+    oid = order_id.strip().upper()
+    order = _ORDER_STORAGE.get(oid)
+    if not order:
+        return f"No encontré el pedido {oid}."
+
+    if order.get("wompi_status") == "APPROVED":
+        return f"El pedido {oid} ya está pagado (APPROVED)."
+
+    if order.get("payment_url"):
+        return f"💳 Enlace de pago del pedido {oid}: {order['payment_url']}"
+
+    payment_url = _generate_checkout(order)
+    if order.get("payment_url"):
+        return f"💳 Enlace de pago generado para {oid}: {payment_url}"
+    return f"No se pudo generar el enlace de pago para {oid}: {payment_url}"
 
 
 @tool
@@ -141,8 +221,12 @@ def get_order_status(order_id: str) -> str:
             f"📦 Pedido {order['order_id']}",
             f"   Estado: {order['status']}",
             f"   Total: ${order['total']:.2f}",
-            "   Artículos:",
         ]
+        if order.get("payment_url"):
+            lines.append(f"   💳 Pago pendiente: {order['payment_url']}")
+        if order.get("wompi_status"):
+            lines.append(f"   Estado Wompi: {order['wompi_status']}")
+        lines.append("   Artículos:")
         for item in order["items"]:
             lines.append(f"    - {item['name']} x {item['quantity']}")
         return "\n".join(lines)
@@ -158,5 +242,6 @@ tools = [
     view_cart,
     remove_from_cart,
     place_order,
+    pay_with_wompi,
     get_order_status,
 ]

@@ -163,3 +163,37 @@ Prueba el asistente desde la UI (`/demo`) o la consola con mensajes como:
 - "Quiero hacer el pedido"
 - "¿Cuáles son sus políticas de devolución?"
 - "¿Cuánto tarda el envío?"
+
+---
+
+## 💳 Pagos con Wompi (MCP)
+
+El cobro de pedidos se realiza a través del **servidor MCP comunitario** `@codespar/mcp-wompi`
+(no oficial de Wompi/Bancolombia), tanto desde el agente LangGraph como desde OpenCode
+(configurado globalmente en `~/.config/opencode/opencode.json`).
+
+### Configuración
+Añade a `.env` (nunca lo commitees) las llaves de Sandbox o Producción:
+
+```env
+WOMPI_PUBLIC_KEY=pub_test_...
+WOMPI_PRIVATE_KEY=prv_test_...
+WOMPI_EVENTS_SECRET=test_events_...
+WOMPI_ENV=sandbox
+```
+
+### Flujo
+1. El cliente agrega productos y pide hacer el pedido → `place_order` crea `ORD-...` con estado
+   `Pendiente de pago` y llama por MCP a `create_payment_link` (mínimo $1.500 COP = `150000` centavos).
+2. Popy responde con el enlace Web Checkout `https://checkout.wompi.co/l/<id>` (clicable en el chat).
+3. Wompi envía `transaction.updated` a `POST /api/payments/webhook`; el endpoint valida la firma
+   vía MCP (`validate_webhook_signature`) y actualiza el pedido a `Pagado` / `Pago rechazado`.
+
+### Webhook con ngrok (Sandbox)
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+ngrok http 8000
+```
+En `comercios.wompi.co` → Sandbox → *Desarrolladores* → **URL de eventos**, configura:
+`https://<id>.ngrok-free.app/api/payments/webhook`.
+El inspector de ngrok (`http://127.0.0.1:4040`) muestra los eventos recibidos.
