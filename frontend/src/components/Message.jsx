@@ -56,22 +56,28 @@ function getContextActions(message) {
 }
 
 function renderWithLinks(text) {
-  const parts = String(text || '…').split(/(https?:\/\/[^\s]+)/g);
-  return parts.map((part, i) =>
-    /^https?:\/\//.test(part) ? (
-      <a
-        key={i}
-        href={part}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="text-[#b45309] underline font-medium hover:text-[#92400e]"
-      >
-        {part}
-      </a>
-    ) : (
-      part
-    )
-  );
+  const parts = String(text || '…').split(/(https?:\/\/[^\s<>]+)/g);
+  return parts.map((part, i) => {
+    if (!/^https?:\/\//.test(part)) return part;
+    // Separa puntuación de cierre que el modelo pueda pegar al final de la URL
+    // (ej. "(https://checkout.wompi.co/l/test_vm6GJF)"), para no romper el link.
+    const match = part.match(/^(.*?)([)\]}.,;:!?>'"»]+)$/);
+    const url = match ? match[1] : part;
+    const trailing = match ? match[2] : '';
+    return (
+      <span key={i}>
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-[#b45309] underline font-medium hover:text-[#92400e]"
+        >
+          {url}
+        </a>
+        {trailing}
+      </span>
+    );
+  });
 }
 
 function BotContent({ message }) {
