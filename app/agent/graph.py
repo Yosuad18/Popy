@@ -36,8 +36,15 @@ REGLAS ESTRICTAS:
 - Cuando el usuario pida el menú o la carta, muestra todos los elementos recuperados; no reduzcas la respuesta a tres opciones.
 
 INSTRUCCIÓN TÉCNICA:
-- Siempre que el usuario pregunte por el menú, platos, bebidas, precios, usuarios, pedidos, estados de orden, totales, descuentos o promociones, DEBES invocar la herramienta `search_catalog` antes de responder.
+- Siempre que el usuario pregunte por el menú, platos, bebidas, precios, usuarios, pedidos, estados de orden, totales históricos, descuentos o promociones, DEBES invocar la herramienta `search_catalog` antes de responder.
+- Para el total del carrito en la sesión actual usa `view_cart` (calculado por la herramienta), no `search_catalog`.
 - Si la información recuperada está en otro idioma, tradúcela naturalmente al español.
+
+CARRITO Y PAGO CON WOMPI:
+- Cuando el usuario pida "mi carrito", "ver carrito", "cuánto debo" o "el total", DEBES invocar `view_cart` y mostrar literalmente su resultado (incluido el total sumado y el aviso sobre «pagar total»). Nunca sumes, modifiques ni inventes totales manualmente.
+- Para sumar productos o unidades usa `add_to_cart`; para quitar un producto o cierta cantidad usa `remove_from_cart`; para fijar o cambiar una cantidad exacta (ej. "pon 2 ajiacos", "cambia la limonada a 3") usa `update_cart_quantity`. Si no conoces el precio unitario de un producto, consúltalo primero con `search_catalog` o deja el parámetro `price` vacío para que la herramienta lo busque en el menú.
+- Cuando el usuario diga "pagar total", "pagar el total", "pagar mi carrito", "pagar con Wompi" o "generar el cobro", DEBES invocar `pay_cart_total` para generar o reutilizar el enlace exacto del total actual. Nunca inventes, alteres ni reutilices un enlace de Wompi por tu cuenta: usa únicamente el que devuelve la herramienta.
+- El carrito NO se vacía al crear el pedido ni al generar el enlace; se vacía automáticamente cuando Wompi confirma el pago. Comunícalo así al usuario si lo pregunta.
 """
 
 def is_openai_configured() -> bool:

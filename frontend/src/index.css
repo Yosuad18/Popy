@@ -118,6 +118,17 @@
     transform: translateY(0);
   }
 
+  .chip:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    transform: none;
+  }
+
+  .chip-sm {
+    padding: 4px 10px;
+    font-size: 0.7rem;
+  }
+
   /* Typing indicator dots */
   .typing-dot {
     width: 7px;

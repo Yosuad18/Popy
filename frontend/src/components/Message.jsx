@@ -5,7 +5,9 @@ const EMOJIS = {
   add_to_cart: '🛒',
   view_cart: '🛒',
   remove_from_cart: '🗑️',
+  update_cart_quantity: '🔢',
   place_order: '🛍️',
+  pay_cart_total: '💳',
   pay_with_wompi: '💳',
   get_order_status: '📦',
   search_knowledge: '📚',
@@ -13,6 +15,44 @@ const EMOJIS = {
 
 function getToolEmoji(name) {
   return EMOJIS[name] || '🛠️';
+}
+
+const CART_TOOLS = new Set([
+  'view_cart', 'add_to_cart', 'remove_from_cart', 'update_cart_quantity',
+]);
+
+function hasTool(message, name) {
+  return (message.tools || []).some(t => t.name === name);
+}
+
+function getContextActions(message) {
+  const used = (message.tools || []).map(t => t.name);
+  const hasCart = used.some(name => CART_TOOLS.has(name));
+  const hasPayment = hasTool(message, 'pay_cart_total')
+    || hasTool(message, 'place_order')
+    || hasTool(message, 'pay_with_wompi')
+    || /checkout\.wompi\.co\/l\//.test(message.content || '');
+
+  if (hasPayment) {
+    return [
+      { label: '🛒 Ver carrito', prompt: 'muéstrame mi carrito' },
+      { label: '📦 Estado del pedido', prompt: '¿Cuál es el estado de mi pedido?' },
+    ];
+  }
+  if (hasCart) {
+    return [
+      { label: '➕ Sumar producto', prompt: 'Quiero agregar otro producto al carrito' },
+      { label: '➖ Quitar / cambiar cantidad', prompt: 'Quiero quitar un producto o cambiar una cantidad de mi carrito' },
+      { label: '💳 Pagar total', prompt: 'pagar total' },
+    ];
+  }
+  if (hasTool(message, 'search_catalog')) {
+    return [
+      { label: '🛒 Ver carrito', prompt: 'muéstrame mi carrito' },
+      { label: '💳 Pagar total', prompt: 'pagar total' },
+    ];
+  }
+  return [];
 }
 
 function renderWithLinks(text) {
@@ -61,7 +101,7 @@ function BotContent({ message }) {
   return <span>{renderWithLinks(message.content)}</span>;
 }
 
-export default function Message({ message }) {
+export default function Message({ message, onAction, disabled }) {
   const isUser = message.role === 'user';
 
   if (isUser) {
@@ -73,6 +113,8 @@ export default function Message({ message }) {
       </div>
     );
   }
+
+  const actions = getContextActions(message);
 
   return (
     <div className="flex flex-col items-start gap-1.5 animate-fade-up">
@@ -91,6 +133,21 @@ export default function Message({ message }) {
           </div>
         )}
         <BotContent message={message} />
+        {actions.length > 0 && onAction && (
+          <div className="flex flex-wrap gap-1.5 mt-3 pt-2 border-t border-[#f0ece5]">
+            {actions.map(action => (
+              <button
+                key={action.label}
+                type="button"
+                className="chip chip-sm"
+                disabled={disabled}
+                onClick={() => onAction(action.prompt)}
+              >
+                {action.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

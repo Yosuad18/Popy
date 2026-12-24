@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import Message from './Message';
 import TypingIndicator from './TypingIndicator';
 
-export default function ChatWindow({ messages, isTyping }) {
+export default function ChatWindow({ messages, isTyping, onAction, disabled }) {
   const bottomRef = useRef(null);
 
   useEffect(() => {
@@ -12,7 +12,12 @@ export default function ChatWindow({ messages, isTyping }) {
   return (
     <main className="flex-1 overflow-y-auto chat-scroll px-4 py-4 space-y-4 bg-[#fbfaf8]">
       {messages.map(message => (
-        <Message key={message.id} message={message} />
+        <Message
+          key={message.id}
+          message={message}
+          onAction={onAction}
+          disabled={disabled}
+        />
       ))}
       {isTyping && <TypingIndicator />}
       <div ref={bottomRef} />

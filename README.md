@@ -182,12 +182,22 @@ WOMPI_EVENTS_SECRET=test_events_...
 WOMPI_ENV=sandbox
 ```
 
-### Flujo
-1. El cliente agrega productos y pide hacer el pedido → `place_order` crea `ORD-...` con estado
-   `Pendiente de pago` y llama por MCP a `create_payment_link` (mínimo $1.500 COP = `150000` centavos).
-2. Popy responde con el enlace Web Checkout `https://checkout.wompi.co/l/<id>` (clicable en el chat).
-3. Wompi envía `transaction.updated` a `POST /api/payments/webhook`; el endpoint valida la firma
-   vía MCP (`validate_webhook_signature`) y actualiza el pedido a `Pagado` / `Pago rechazado`.
+### Flujo (carrito editable + «pagar total»)
+1. El cliente añade productos (`add_to_cart`), quita unidades o productos (`remove_from_cart`)
+   o fija una cantidad exacta (`update_cart_quantity`). Cada cambio recalcula el total automáticamente
+   y muestra el aviso: *«¿Todo listo? Dime pagar total..., o dime qué sumar o quitar antes»*.
+2. `view_cart` («muéstrame mi carrito») suma el total exacto del carrito; **no genera enlace** todavía.
+3. Al decir **«pagar total»**, `pay_cart_total` crea (o reutiliza si el carrito no cambió) un pedido
+   `ORD-...` y un enlace Web Checkout vía MCP `create_payment_link` por el monto exacto en centavos
+   (mínimo $1.500 COP = `150000` centavos). El enlace es clicable en el chat.
+4. El carrito **no se vacía** al generar el enlace: sigue siendo editable y, si cambia, el siguiente
+   «pagar total» genera un nuevo cobro con el total actualizado.
+5. Wompi envía `transaction.updated` a `POST /api/payments/webhook`; el endpoint valida la firma
+   vía MCP (`validate_webhook_signature`), actualiza el pedido a `Pagado` / `Pago rechazado` y
+   **vacía el carrito solo cuando el pago es `APPROVED` y corresponde al carrito vigente**.
+
+En la interfaz hay botones rápidos (`Ver menú`, `Ver carrito`, `Pagar total`, `Descuentos`,
+`Estado pedido`) y acciones contextuales debajo de las respuestas del carrito y del pago.
 
 ### Webhook con ngrok (Sandbox)
 ```powershell

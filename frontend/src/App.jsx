@@ -47,7 +47,12 @@ export default function App() {
 
       <QuickPrompts onSelect={handleQuickPrompt} disabled={isTyping} />
 
-      <ChatWindow messages={messages} isTyping={isTyping} />
+      <ChatWindow
+        messages={messages}
+        isTyping={isTyping}
+        onAction={handleQuickPrompt}
+        disabled={isTyping}
+      />
 
       <InputBar
         isStreaming={isStreaming}

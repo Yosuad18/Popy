@@ -13,9 +13,12 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Request
 
 from app.agent.tools import (
+    _CART_CHECKOUTS,
+    _CART_STORAGE,
     _ORDER_STORAGE,
     _PAYMENT_LINK_ORDERS,
     _PROCESSED_WOMPI_EVENTS,
+    _cart_fingerprint,
 )
 from app.config import settings
 from app.services.wompi_mcp import validate_webhook_signature
@@ -96,6 +99,44 @@ def _find_order_for_transaction(txn: Dict[str, Any]) -> Optional[dict]:
     return None
 
 
+def _clear_cart_if_paid_order_is_current(order: dict) -> None:
+    """Vacía el carrito solo si el pedido pagado coincide con el carrito vigente.
+
+    Si el usuario editó el carrito (o generó otro checkout) después de crear el link,
+    se conserva el carrito actual para no perder sus cambios.
+    """
+    thread_id = order.get("thread_id")
+    if not thread_id:
+        return
+
+    cached = _CART_CHECKOUTS.get(thread_id)
+    if cached and cached.get("order_id") != order["order_id"]:
+        logger.info(
+            "Pago de link anterior (%s); se conserva el carrito vigente del pedido %s",
+            order["order_id"], cached.get("order_id")
+        )
+        return
+
+    cart = _CART_STORAGE.get(thread_id) or []
+    paid_total_cents = round(float(order.get("total", 0)) * 100)
+    current_total_cents = sum(
+        round(float(i["price"]) * 100) * int(i["quantity"]) for i in cart
+    )
+    if cart and (
+        current_total_cents != paid_total_cents
+        or _cart_fingerprint(cart) != _cart_fingerprint(order.get("items", []))
+    ):
+        logger.info(
+            "El carrito cambió tras generar el link del pedido %s; no se vacía",
+            order["order_id"]
+        )
+        return
+
+    _CART_STORAGE.pop(thread_id, None)
+    _CART_CHECKOUTS.pop(thread_id, None)
+    logger.info("Carrito de la sesión %s vaciado tras pago aprobado", thread_id)
+
+
 @router.post("/webhook")
 async def wompi_webhook(request: Request):
     """Recibe y valida eventos `transaction.updated` de Wompi."""
@@ -123,6 +164,8 @@ async def wompi_webhook(request: Request):
                     "Pedido %s actualizado a %s (Wompi: %s)",
                     order["order_id"], order["status"], wompi_status
                 )
+                if wompi_status == "APPROVED":
+                    _clear_cart_if_paid_order_is_current(order)
             else:
                 logger.info("Evento Wompi %s sin pedido asociado (ref=%s)", txn_id, txn.get("reference"))
 

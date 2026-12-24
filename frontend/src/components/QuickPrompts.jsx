@@ -1,9 +1,10 @@
 import TypingIndicator from './TypingIndicator';
 
 const PROMPTS = [
-  { label: '🍽️ Menú', prompt: '¿Qué tienen en el menú? ¿Cuánto cuesta la bandeja paisa?' },
+  { label: '🍽️ Ver menú', prompt: '¿Qué tienen en el menú? Muéstrame todos los platos y bebidas con sus precios.' },
+  { label: '🛒 Ver carrito', prompt: 'muéstrame mi carrito' },
+  { label: '💳 Pagar total', prompt: 'pagar total' },
   { label: '🏷️ Descuentos', prompt: '¿Qué descuentos o promociones tienen vigentes?' },
-  { label: '🛵 Domicilio', prompt: '¿Cómo hago un pedido a domicilio?' },
   { label: '📦 Estado pedido', prompt: '¿Cuál es el estado del pedido ORD-2003?' },
 ];
 
