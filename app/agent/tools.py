@@ -39,6 +39,17 @@ def _generate_checkout(order: dict) -> str:
     order_id = order["order_id"]
     amount_in_cents = round(float(order["total"]) * 100)
 
+    # Modo demo Sandbox: reutilizar siempre un link fijo configurado en .env
+    if settings.WOMPI_FIXED_CHECKOUT_URL:
+        fixed_url = settings.WOMPI_FIXED_CHECKOUT_URL.strip()
+        link_id = fixed_url.rstrip("/").split("/")[-1]
+        order["payment_link_id"] = link_id
+        order["payment_url"] = fixed_url
+        order["amount_in_cents"] = amount_in_cents
+        order.pop("payment_error", None)
+        _PAYMENT_LINK_ORDERS[link_id] = order_id
+        return fixed_url
+
     if not settings.wompi_is_configured:
         order["payment_error"] = "Credenciales de Wompi no configuradas en .env"
         return "⚠️ Wompi no está configurado todavía (faltan WOMPI_PUBLIC_KEY / WOMPI_PRIVATE_KEY)."

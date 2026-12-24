@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     WOMPI_MCP_COMMAND: Optional[str] = None
     WOMPI_MCP_PACKAGE: str = "@codespar/mcp-wompi"
     WOMPI_CHECKOUT_BASE_URL: str = "https://checkout.wompi.co/l"
+    WOMPI_FIXED_CHECKOUT_URL: Optional[str] = None
 
     @property
     def wompi_is_sandbox(self) -> bool:

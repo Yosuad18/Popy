@@ -197,3 +197,8 @@ ngrok http 8000
 En `comercios.wompi.co` → Sandbox → *Desarrolladores* → **URL de eventos**, configura:
 `https://<id>.ngrok-free.app/api/payments/webhook`.
 El inspector de ngrok (`http://127.0.0.1:4040`) muestra los eventos recibidos.
+
+> **Link fijo para demos:** si defines `WOMPI_FIXED_CHECKOUT_URL` en `.env`, todos los pedidos
+> devuelven ese mismo enlace en lugar de crear uno nuevo por MCP. Úsalo solo en Sandbox: el
+> monto del checkout queda fijo y un link `single_use` deja de servir tras el primer pago.
+> Déjalo vacío para cobrar el total real de cada carrito.
