@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import Message from './Message';
 import TypingIndicator from './TypingIndicator';
 
-export default function ChatWindow({ messages, isTyping, onAction, disabled }) {
+export default function ChatWindow({ messages, isTyping, onAction, onOpenCart, disabled }) {
   const bottomRef = useRef(null);
 
   useEffect(() => {
@@ -16,6 +16,7 @@ export default function ChatWindow({ messages, isTyping, onAction, disabled }) {
           key={message.id}
           message={message}
           onAction={onAction}
+          onOpenCart={onOpenCart}
           disabled={disabled}
         />
       ))}

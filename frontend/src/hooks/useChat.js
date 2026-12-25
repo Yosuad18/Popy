@@ -11,22 +11,22 @@ const WELCOME_MESSAGE = {
   content: `html:¡Hola! Soy Popy, tu asistente del restaurante. Puedo ayudarte con:`,
   items: [
     'Ver el menú: comida, bebidas y postres',
+    'Armar tu pedido con los botones del carrito (precios y totales del servidor)',
     'Consultar descuentos y promociones vigentes',
-    'Registrar pedidos y calcular totales',
-    'Verificar el estado de tus órdenes',
-    'Consultar datos de usuarios registrados',
+    'Generar tu cobro con Wompi y verificar el estado de tus órdenes',
   ],
 };
 
-export function useChat({ onUnauthorized } = {}) {
+export function useChat({ username, onUnauthorized } = {}) {
+  const storageKey = `chat_thread_id_${username || 'anon'}`;
   const [messages, setMessages] = useState([WELCOME_MESSAGE]);
   const [isStreaming, setIsStreaming] = useState(true);
   const [isTyping, setIsTyping] = useState(false);
   const [threadId, setThreadId] = useState(() => {
-    const saved = localStorage.getItem('chat_thread_id');
+    const saved = localStorage.getItem(storageKey);
     if (saved) return saved;
     const id = generateThreadId();
-    localStorage.setItem('chat_thread_id', id);
+    localStorage.setItem(storageKey, id);
     return id;
   });
 
@@ -66,7 +66,7 @@ export function useChat({ onUnauthorized } = {}) {
         await streamMessage(text, threadId, (eventType, data) => {
           if (eventType === 'thread' && data.thread_id) {
             setThreadId(data.thread_id);
-            localStorage.setItem('chat_thread_id', data.thread_id);
+            localStorage.setItem(storageKey, data.thread_id);
           } else if (eventType === 'token' && data.token) {
             gotToken = true;
             setMessages(prev =>
@@ -150,14 +150,14 @@ export function useChat({ onUnauthorized } = {}) {
     }
 
     setIsTyping(false);
-  }, [threadId, isStreaming, addMessage, onUnauthorized]);
+  }, [threadId, isStreaming, addMessage, onUnauthorized, storageKey]);
 
   const resetConversation = useCallback(async () => {
     const newId = generateThreadId();
     setThreadId(newId);
-    localStorage.setItem('chat_thread_id', newId);
+    localStorage.setItem(storageKey, newId);
     setMessages([WELCOME_MESSAGE]);
-  }, []);
+  }, [storageKey]);
 
   return {
     messages,

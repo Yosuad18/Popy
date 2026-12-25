@@ -35,20 +35,19 @@ function getContextActions(message) {
 
   if (hasPayment) {
     return [
-      { label: '🛒 Ver carrito', prompt: 'muéstrame mi carrito' },
+      { label: '🛒 Sumar / quitar productos', openCart: true },
       { label: '📦 Estado del pedido', prompt: '¿Cuál es el estado de mi pedido?' },
     ];
   }
   if (hasCart) {
     return [
-      { label: '➕ Sumar producto', prompt: 'Quiero agregar otro producto al carrito' },
-      { label: '➖ Quitar / cambiar cantidad', prompt: 'Quiero quitar un producto o cambiar una cantidad de mi carrito' },
+      { label: '➕ Sumar / restar productos', openCart: true },
       { label: '💳 Pagar total', prompt: 'pagar total' },
     ];
   }
   if (hasTool(message, 'search_catalog')) {
     return [
-      { label: '🛒 Ver carrito', prompt: 'muéstrame mi carrito' },
+      { label: '🛒 Armar pedido con botones', openCart: true },
       { label: '💳 Pagar total', prompt: 'pagar total' },
     ];
   }
@@ -107,7 +106,7 @@ function BotContent({ message }) {
   return <span>{renderWithLinks(message.content)}</span>;
 }
 
-export default function Message({ message, onAction, disabled }) {
+export default function Message({ message, onAction, onOpenCart, disabled }) {
   const isUser = message.role === 'user';
 
   if (isUser) {
@@ -139,7 +138,7 @@ export default function Message({ message, onAction, disabled }) {
           </div>
         )}
         <BotContent message={message} />
-        {actions.length > 0 && onAction && (
+        {actions.length > 0 && (onAction || onOpenCart) && (
           <div className="flex flex-wrap gap-1.5 mt-3 pt-2 border-t border-[#f0ece5]">
             {actions.map(action => (
               <button
@@ -147,7 +146,10 @@ export default function Message({ message, onAction, disabled }) {
                 type="button"
                 className="chip chip-sm"
                 disabled={disabled}
-                onClick={() => onAction(action.prompt)}
+                onClick={() => {
+                  if (action.openCart && onOpenCart) onOpenCart();
+                  else if (action.prompt && onAction) onAction(action.prompt);
+                }}
               >
                 {action.label}
               </button>

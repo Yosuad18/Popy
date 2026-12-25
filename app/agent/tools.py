@@ -2,8 +2,6 @@
 
 import asyncio
 import concurrent.futures
-import hashlib
-import json
 import re
 import time
 from typing import Dict, List, Optional
@@ -14,14 +12,14 @@ from langchain_core.runnables import RunnableConfig
 # Importamos la función RAG multi-colección de Chroma Cloud
 from app.rag.retriever import ask_popy_bot
 from app.config import settings
+from app.services import cart as cart_service
 from app.services.permissions import can_access_order
 from app.services.wompi_mcp import create_payment_link
 
-# Almacén de carritos en memoria, keyed por thread_id/sesión
-_CART_STORAGE: Dict[str, List[dict]] = {}
-
-# Propietario de cada hilo (thread_id -> user_id), evita secuestro de carritos
-_THREAD_OWNERS: Dict[str, int] = {}
+# El carrito y el catálogo oficial viven en app.services.cart (nunca los calcula el LLM)
+_CART_STORAGE = cart_service._CART_STORAGE
+_THREAD_OWNERS = cart_service._THREAD_OWNERS
+ensure_thread_owner = cart_service.ensure_thread_owner
 
 # Almacén de pedidos en memoria, keyed por order_id
 _ORDER_STORAGE: Dict[str, dict] = {}
@@ -35,31 +33,13 @@ _PROCESSED_WOMPI_EVENTS: set[str] = set()
 _CART_CHECKOUTS: Dict[str, dict] = {}
 
 # Wompi exige un monto mínimo en centavos para crear links de pago
-WOMPI_MIN_AMOUNT_IN_CENTS = 150000
-
-_CART_GUIDANCE = (
-    "¿Todo listo? Dime «pagar total» para generar el pago, "
-    "o dime qué sumar o quitar antes."
-)
+WOMPI_MIN_AMOUNT_IN_CENTS = cart_service.WOMPI_MIN_AMOUNT_IN_CENTS
 
 _ROLES_PERMITIDOS = ("user", "admin")
 _PII_PATTERN = re.compile(
     r"\b(usuario|usuarios|cc|c[eé]dula|identificaci[oó]n|apellido|g[eé]nero|edad)\b",
     re.IGNORECASE,
 )
-
-
-def ensure_thread_owner(thread_id: str, user_id: int) -> bool:
-    """Valida con if/elif que el hilo pertenezca al usuario autenticado."""
-    if not thread_id or len(thread_id) > 64:
-        return False
-    elif thread_id not in _THREAD_OWNERS:
-        _THREAD_OWNERS[thread_id] = user_id
-        return True
-    elif _THREAD_OWNERS[thread_id] != user_id:
-        return False
-    else:
-        return True
 
 
 def _actor_from_config(config: RunnableConfig) -> dict:
@@ -137,52 +117,13 @@ def _generate_checkout(order: dict) -> str:
 
 
 def _get_cart(thread_id: str) -> List[dict]:
-    """Returns the cart for the given session, creating it if needed."""
-    return _CART_STORAGE.setdefault(thread_id, [])
+    """Devuelve el carrito del hilo (fuente: app.services.cart)."""
+    return cart_service.get_cart(thread_id)
 
 
-def _cart_total(cart: List[dict]) -> float:
-    return sum(float(item["price"]) * int(item["quantity"]) for item in cart)
-
-
-def _format_product_line(item: dict) -> str:
-    subtotal = item["price"] * item["quantity"]
-    return f"   - {item['name']} - ${item['price']:.2f} x {item['quantity']} = ${subtotal:.2f}"
-
-
-def _cart_fingerprint(cart: List[dict]) -> str:
-    """Firma determinista del carrito (productos, cantidades y precios)."""
-    payload = [
-        {
-            "name": str(item["name"]).strip().lower(),
-            "price": round(float(item["price"]), 2),
-            "quantity": int(item["quantity"]),
-        }
-        for item in cart
-    ]
-    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False)
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
-
-
-def _format_cart(cart: List[dict]) -> str:
-    """Muestra el carrito con el total sumado automáticamente y la guía de pago."""
-    if not cart:
-        return (
-            "Tu carrito está vacío. Puedes pedirme «ver menú» para elegir productos "
-            "y luego añadirlos al carrito."
-        )
-    lines = ["🛒 Tu carrito:"]
-    for item in cart:
-        lines.append(_format_product_line(item))
-    total = _cart_total(cart)
-    cents = round(total * 100)
-    lines.append(f"\n💰 Total: ${total:.2f} COP")
-    if cents < WOMPI_MIN_AMOUNT_IN_CENTS:
-        lines.append(
-            f"   ⚠️ Wompi requiere un mínimo de ${WOMPI_MIN_AMOUNT_IN_CENTS / 100:.2f} COP para generar el cobro."
-        )
-    lines.append(f"\n{_CART_GUIDANCE}")
-    return "\n".join(lines)
+def _cart_fingerprint(view: dict) -> str:
+    """Firma determinista del carrito calculado por el backend."""
+    return cart_service.cart_fingerprint(view)
 
 
 def _invalidate_cart_checkout(thread_id: str) -> None:
@@ -190,70 +131,19 @@ def _invalidate_cart_checkout(thread_id: str) -> None:
     _CART_CHECKOUTS.pop(thread_id, None)
 
 
-def _find_cart_item(cart: List[dict], product_name: str):
-    """Busca un producto por coincidencia exacta o única parcial."""
-    needle = product_name.strip().lower()
-    for item in cart:
-        if item["name"].lower() == needle:
-            return item
-    matches = [
-        item for item in cart
-        if needle in item["name"].lower() or item["name"].lower() in needle
-    ]
-    return matches[0] if len(matches) == 1 else None
+cart_service.register_change_hook(_invalidate_cart_checkout)
 
 
-def _parse_price(text: str) -> Optional[float]:
-    """Extrae un precio en COP de una respuesta del catálogo."""
-    for match in re.finditer(r"\$\s*(\d[\d.,]*)", text):
-        raw = match.group(1)
-        if "." in raw and "," in raw:
-            raw = raw.replace(".", "").replace(",", ".")
-        elif "," in raw and re.search(r",\d{3}\b", raw):
-            raw = raw.replace(",", "")
-        elif "." in raw and re.search(r"\.\d{3}\b", raw):
-            raw = raw.replace(".", "")
-        else:
-            raw = raw.replace(",", ".")
-        try:
-            value = float(raw)
-        except ValueError:
-            continue
-        if value > 0:
-            return round(value, 2)
-    return None
-
-
-def _lookup_product_price(product_name: str) -> Optional[float]:
-    """Busca el precio unitario en el catálogo RAG para no inventar precios."""
-    try:
-        answer = ask_popy_bot(
-            f"Precio unitario en COP del producto '{product_name}' en el menú. "
-            "Indica el nombre exacto del plato o bebida y su precio numérico."
-        )
-    except Exception:
-        return None
-    text = str(answer or "")
-    needle = product_name.strip().lower()
-    lines = [ln for ln in text.splitlines() if needle in ln.lower()] or text.splitlines()
-    for line in lines:
-        price = _parse_price(line)
-        if price is not None:
-            return price
-    return None
-
-
-def _create_order(thread_id: str, cart: List[dict], user_id: Optional[int] = None) -> dict:
-    """Registra un pedido con el total exacto del carrito, sin vaciarlo."""
+def _create_order(thread_id: str, view: dict, user_id: Optional[int] = None) -> dict:
+    """Registra un pedido con el total exacto calculado por el backend, sin vaciarlo."""
     global _ORDER_COUNTER
-    total = _cart_total(cart)
     _ORDER_COUNTER += 1
     order_id = f"ORD-{int(time.time())}-{_ORDER_COUNTER}"
     order = {
         "order_id": order_id,
-        "items": [dict(item) for item in cart],
-        "total": round(total, 2),
-        "amount_in_cents": round(total * 100),
+        "items": [dict(item) for item in view["items"]],
+        "total": view["total"],
+        "amount_in_cents": view["amount_in_cents"],
         "status": "Pendiente de pago",
         "payment_link_id": None,
         "payment_url": None,
@@ -267,28 +157,29 @@ def _create_order(thread_id: str, cart: List[dict], user_id: Optional[int] = Non
 
 
 def _ensure_cart_checkout(thread_id: str, cart: List[dict], user_id: Optional[int] = None):
-    """Devuelve (pedido, url) para el total exacto del carrito.
+    """Devuelve (pedido, url) para el total exacto calculado por el backend.
 
     Reutiliza el link vigente si el carrito no cambió; si cambió, crea uno nuevo vía MCP.
     """
-    if not cart:
-        return None, "Tu carrito está vacío. Primero añade productos."
-    amount_in_cents = round(_cart_total(cart) * 100)
+    view = cart_service.get_cart_view(thread_id)
+    if not view["items"]:
+        return None, "Tu carrito está vacío. Primero añade productos con los botones del menú."
+    amount_in_cents = view["amount_in_cents"]
     if amount_in_cents < WOMPI_MIN_AMOUNT_IN_CENTS:
         return None, (
             f"El total del carrito es ${amount_in_cents / 100:.2f} COP, pero Wompi requiere "
             f"un mínimo de ${WOMPI_MIN_AMOUNT_IN_CENTS / 100:.2f} COP. "
-            "Suma más productos y dime «pagar total» de nuevo."
+            "Suma más productos y pulsa «Pagar total» de nuevo."
         )
 
-    fingerprint = _cart_fingerprint(cart)
+    fingerprint = _cart_fingerprint(view)
     cached = _CART_CHECKOUTS.get(thread_id)
     if cached and cached.get("cart_fingerprint") == fingerprint and cached.get("payment_url"):
         order = _ORDER_STORAGE.get(cached["order_id"])
         if order and order.get("wompi_status") != "APPROVED":
             return order, cached["payment_url"]
 
-    order = _create_order(thread_id, cart, user_id)
+    order = _create_order(thread_id, view, user_id)
     payment_url = _generate_checkout(order)
     if not order.get("payment_url"):
         return None, payment_url
@@ -324,124 +215,105 @@ def search_catalog(query: str, config: RunnableConfig) -> str:
     return ask_popy_bot(q, role=actor["role"])
 
 
+def _catalog_item_from_name(product_name: str) -> Optional[dict]:
+    """Resuelve el producto ONLY en el catálogo oficial (precio jamás del LLM ni del RAG)."""
+    return cart_service.find_catalog_item_by_name(_clean_product_name(product_name))
+
+
 @tool
-def add_to_cart(product_name: str, quantity: int, config: RunnableConfig, price: Optional[float] = None) -> str:
-    """Añade un producto al carrito o suma unidades si ya está.
+def add_to_cart(product_name: str, quantity: int, config: RunnableConfig) -> str:
+    """Suma unidades de un producto del catálogo oficial; precio y total los calcula el backend.
     Args:
-        product_name: Nombre del producto (ej. 'Ajiaco').
-        quantity: Cantidad de unidades a añadir (debe ser >= 1).
-        price: Precio unitario en COP. Si se omite, se consulta en el menú de ChromaDB.
+        product_name: Nombre exacto del producto del menú (ej. 'Ajiaco Santafereño').
+        quantity: Unidades enteras a sumar (1..99).
     """
     denial = _check_tool_permissions(config)
     if denial:
         return denial
-    if quantity < 1 or quantity > 99:
+    if isinstance(quantity, bool) or quantity < 1 or quantity > 99:
         return "La cantidad debe estar entre 1 y 99."
 
-    name = _clean_product_name(product_name)
-    if not name:
-        return "Indica el nombre del producto."
-    if price is None:
-        price = _lookup_product_price(name)
-        if price is None:
-            return (
-                f"No encontré el precio de '{name}' en el menú. "
-                "Dime el precio unitario o elige un producto de la carta."
-            )
-    if price <= 0 or price > 100_000_000:
-        return "El precio unitario debe ser mayor a 0 y dentro de un rango válido."
+    item = _catalog_item_from_name(product_name)
+    if item is None:
+        return "Ese producto no existe en el menú oficial. Usa los botones del menú para elegir uno."
 
     thread_id = config.get("configurable", {}).get("thread_id", "default")
-    cart = _get_cart(thread_id)
-
-    for item in cart:
-        if item["name"].lower() == name.lower():
-            item["quantity"] += quantity
-            _invalidate_cart_checkout(thread_id)
-            return (
-                f"🛒 '{name}' actualizado en el carrito (+{quantity}, cantidad total: {item['quantity']})."
-                f"\n\n{_format_cart(cart)}"
-            )
-
-    cart.append({"name": name, "price": round(float(price), 2), "quantity": quantity})
-    _invalidate_cart_checkout(thread_id)
-    return (
-        f"🛒 '{name}' añadido al carrito (cantidad: {quantity}). Precio unitario: ${price:.2f}."
-        f"\n\n{_format_cart(cart)}"
-    )
+    try:
+        view = cart_service.adjust_item(thread_id, item["item_id"], int(quantity))
+    except cart_service.CartError as exc:
+        return str(exc)
+    return f"🛒 '{item['name']}' actualizado.\n\n{cart_service.format_cart_view(view)}"
 
 
 @tool
 def view_cart(config: RunnableConfig) -> str:
-    """Muestra el contenido actual del carrito y el total exacto a pagar, con las instrucciones para editarlo o pagarlo.
+    """Muestra el carrito con el total calculado por el backend; el asistente debe mostrarlo literalmente.
     Úsala cuando el usuario pida 'mi carrito', 'ver carrito', 'cuánto debo' o 'el total'.
     Esta herramienta NO genera el enlace de pago: para eso usa pay_cart_total."""
     denial = _check_tool_permissions(config)
     if denial:
         return denial
     thread_id = config.get("configurable", {}).get("thread_id", "default")
-    return _format_cart(_get_cart(thread_id))
+    return cart_service.format_cart_view(cart_service.get_cart_view(thread_id))
 
 
 @tool
 def remove_from_cart(product_name: str, config: RunnableConfig, quantity: Optional[int] = None) -> str:
-    """Quita un producto del carrito o reduce su cantidad.
+    """Quita unidades de un producto del carrito mediante el backend.
     Args:
         product_name: Nombre del producto a quitar.
-        quantity: Unidades a quitar. Si se omite o es mayor a la cantidad actual, se elimina el producto completo.
+        quantity: Unidades a restar. Si se omite, se elimina el producto completo.
     """
     denial = _check_tool_permissions(config)
     if denial:
         return denial
-    if quantity is not None and (quantity < 1 or quantity > 99):
+    if quantity is not None and (isinstance(quantity, bool) or quantity < 1 or quantity > 99):
         return "La cantidad a quitar debe estar entre 1 y 99."
 
+    item = _catalog_item_from_name(product_name)
+    if item is None:
+        return "Ese producto no existe en el menú oficial."
+
     thread_id = config.get("configurable", {}).get("thread_id", "default")
-    cart = _get_cart(thread_id)
-    item = _find_cart_item(cart, _clean_product_name(product_name))
-    if not item:
-        return f"El producto '{product_name}' no está en tu carrito."
+    current = 0
+    for entry in cart_service.get_cart(thread_id):
+        if entry["item_id"] == item["item_id"]:
+            current = int(entry["quantity"])
+            break
+    if current == 0:
+        return f"El producto '{item['name']}' no está en tu carrito."
 
-    if quantity is None or quantity >= item["quantity"]:
-        cart.remove(item)
-        msg = f"🗑️ '{item['name']}' fue eliminado del carrito."
-    else:
-        item["quantity"] -= quantity
-        msg = f"🗑️ Se quitaron {quantity} unidad(es) de '{item['name']}' (quedan {item['quantity']})."
-
-    _invalidate_cart_checkout(thread_id)
-    return f"{msg}\n\n{_format_cart(cart)}"
+    delta = -current if quantity is None or quantity >= current else -int(quantity)
+    try:
+        view = cart_service.adjust_item(thread_id, item["item_id"], delta)
+    except cart_service.CartError as exc:
+        return str(exc)
+    return f"🗑️ '{item['name']}' actualizado.\n\n{cart_service.format_cart_view(view)}"
 
 
 @tool
 def update_cart_quantity(product_name: str, quantity: int, config: RunnableConfig) -> str:
-    """Fija la cantidad exacta de un producto en el carrito (ej. 'pon 2 ajiacos', 'cambia la limonada a 3').
+    """Fija la cantidad exacta de un producto del catálogo oficial (0 elimina el producto).
     Args:
         product_name: Nombre del producto.
-        quantity: Cantidad total deseada. Si es 0, elimina el producto del carrito.
+        quantity: Cantidad total deseada (0..99), calculada y validada por el backend.
     """
     denial = _check_tool_permissions(config)
     if denial:
         return denial
-    if quantity < 0 or quantity > 99:
+    if isinstance(quantity, bool) or quantity < 0 or quantity > 99:
         return "La cantidad debe estar entre 0 y 99."
 
+    item = _catalog_item_from_name(product_name)
+    if item is None:
+        return "Ese producto no existe en el menú oficial."
+
     thread_id = config.get("configurable", {}).get("thread_id", "default")
-    cart = _get_cart(thread_id)
-    item = _find_cart_item(cart, _clean_product_name(product_name))
-    if not item:
-        return f"El producto '{product_name}' no está en tu carrito."
-
-    if quantity == 0:
-        cart.remove(item)
-        msg = f"🗑️ '{item['name']}' fue eliminado del carrito (cantidad 0)."
-    else:
-        previous = item["quantity"]
-        item["quantity"] = quantity
-        msg = f"🔢 '{item['name']}' cambió de {previous} a {quantity} unidad(es)."
-
-    _invalidate_cart_checkout(thread_id)
-    return f"{msg}\n\n{_format_cart(cart)}"
+    try:
+        view = cart_service.set_quantity(thread_id, item["item_id"], int(quantity))
+    except cart_service.CartError as exc:
+        return str(exc)
+    return f"🔢 '{item['name']}' actualizado.\n\n{cart_service.format_cart_view(view)}"
 
 
 @tool
@@ -544,7 +416,7 @@ def get_order_status(order_id: str, config: RunnableConfig) -> str:
     )
 
 
-# Lista completa de herramientas exportadas para LangGraph
+# Lista completa de herramientas del backend (mutaciones de carrito solo vía botones/API)
 tools = [
     search_catalog,
     add_to_cart,
@@ -554,5 +426,14 @@ tools = [
     place_order,
     pay_cart_total,
     pay_with_wompi,
+    get_order_status,
+]
+
+# Herramientas expuestas al LLM: sin mutación de carrito ni aritmética controlable por prompt.
+# El carrito se edita exclusivamente mediante los botones que llaman a /api/cart.
+CHAT_TOOLS = [
+    search_catalog,
+    view_cart,
+    pay_cart_total,
     get_order_status,
 ]

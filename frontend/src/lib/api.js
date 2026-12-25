@@ -49,6 +49,44 @@ export async function logout() {
   return parseResponse(await authFetch('/api/auth/logout', { method: 'POST' }));
 }
 
+export async function getMenu() {
+  return parseResponse(await authFetch('/api/cart/menu'));
+}
+
+export async function getCart(threadId) {
+  return parseResponse(await authFetch(`/api/cart?thread_id=${encodeURIComponent(threadId)}`));
+}
+
+export async function adjustCartItem(threadId, itemId, delta) {
+  return parseResponse(await authFetch('/api/cart/items', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ thread_id: threadId, item_id: itemId, delta }),
+  }));
+}
+
+export async function setCartQuantity(threadId, itemId, quantity) {
+  return parseResponse(await authFetch(`/api/cart/items/${itemId}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ thread_id: threadId, quantity }),
+  }));
+}
+
+export async function clearCart(threadId) {
+  return parseResponse(await authFetch(`/api/cart?thread_id=${encodeURIComponent(threadId)}`, {
+    method: 'DELETE',
+  }));
+}
+
+export async function checkoutCart(threadId) {
+  return parseResponse(await authFetch('/api/cart/checkout', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ thread_id: threadId }),
+  }));
+}
+
 export async function sendMessage(message, threadId) {
   return parseResponse(await authFetch('/chat', {
     method: 'POST',

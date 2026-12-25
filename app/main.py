@@ -12,7 +12,7 @@ import uvicorn
 
 from app.config import settings
 from app.middleware.auth_middleware import SecurityMiddleware
-from app.routers import health_router, chat_router, payments_router, auth_router
+from app.routers import health_router, chat_router, payments_router, auth_router, cart_router
 from app.data import ingest_all
 from app.services import auth_db
 
@@ -77,6 +77,7 @@ app.add_middleware(
 app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(chat_router)
+app.include_router(cart_router)
 app.include_router(payments_router)
 
 # Servir archivos estáticos del frontend

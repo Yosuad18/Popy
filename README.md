@@ -182,22 +182,31 @@ WOMPI_EVENTS_SECRET=test_events_...
 WOMPI_ENV=sandbox
 ```
 
-### Flujo (carrito editable + «pagar total»)
-1. El cliente añade productos (`add_to_cart`), quita unidades o productos (`remove_from_cart`)
-   o fija una cantidad exacta (`update_cart_quantity`). Cada cambio recalcula el total automáticamente
-   y muestra el aviso: *«¿Todo listo? Dime pagar total..., o dime qué sumar o quitar antes»*.
-2. `view_cart` («muéstrame mi carrito») suma el total exacto del carrito; **no genera enlace** todavía.
-3. Al decir **«pagar total»**, `pay_cart_total` crea (o reutiliza si el carrito no cambió) un pedido
-   `ORD-...` y un enlace Web Checkout vía MCP `create_payment_link` por el monto exacto en centavos
-   (mínimo $1.500 COP = `150000` centavos). El enlace es clicable en el chat.
+### Flujo (carrito con botones + cálculo 100 % en el backend)
+> **Anti prompt injection:** el LLM **no suma, no multiplica y no fija precios**. El catálogo oficial
+> (`app/data/restaurant_data.py`) y la aritmética en centavos enteros viven en `app/services/cart.py`.
+> El agente solo tiene herramientas de lectura (`CHAT_TOOLS`: `search_catalog`, `view_cart`,
+> `pay_cart_total`, `get_order_status`); no puede modificar el carrito ni recibir un `price` del prompt.
+
+1. En la interfaz, **🛒 Arma tu pedido / 🛒 Pedido** abre el panel con el menú oficial:
+   botón **+ Agregar** por producto y **− / +** por unidad en el carrito. Cada clic llama a
+   `POST /api/cart/items` (`item_id` + `delta`) o `PUT /api/cart/items/{item_id}` (`quantity`),
+   validados con `if/elif/else` contra el catálogo y la sesión del usuario.
+2. `GET /api/cart` devuelve subtotales y total calculados por el servidor; el panel los muestra
+   directamente (la IA nunca escribe ese total).
+3. **💳 Pagar total** (`POST /api/cart/checkout`) crea (o reutiliza) el pedido `ORD-...` y el enlace
+   Web Checkout vía MCP `create_payment_link` **por el monto exacto en centavos calculado por el
+   backend** (mínimo $1.500 COP = `150000` centavos). En el chat, `pagar total` usa la misma función
+   `pay_cart_total`.
 4. El carrito **no se vacía** al generar el enlace: sigue siendo editable y, si cambia, el siguiente
    «pagar total» genera un nuevo cobro con el total actualizado.
 5. Wompi envía `transaction.updated` a `POST /api/payments/webhook`; el endpoint valida la firma
    vía MCP (`validate_webhook_signature`), actualiza el pedido a `Pagado` / `Pago rechazado` y
    **vacía el carrito solo cuando el pago es `APPROVED` y corresponde al carrito vigente**.
 
-En la interfaz hay botones rápidos (`Ver menú`, `Ver carrito`, `Pagar total`, `Descuentos`,
-`Estado pedido`) y acciones contextuales debajo de las respuestas del carrito y del pago.
+En la interfaz hay botones rápidos (`Armar pedido`, `Ver menú`, `Ver carrito`, `Pagar total`,
+`Descuentos`, `Estado pedido`) y acciones contextuales que abren el panel del carrito en lugar de
+pedirle a la IA que modifique cantidades por texto.
 
 ### Webhook con ngrok (Sandbox)
 ```powershell
@@ -247,7 +256,7 @@ de app con privilegios mínimos.
 |---|---|
 | `/health`, `/api/auth/login`, `/api/auth/register`, `/`, `/static/*` | Público |
 | `/api/payments/webhook` | Público (validado por firma de Wompi; imprescindible para ngrok) |
-| `/demo`, `/chat`, `/chat/stream`, `/api/auth/me`, `/api/auth/logout`, `/api/payments/orders/{id}` | Usuario autenticado (pedidos propios) |
+| `/demo`, `/chat`, `/chat/stream`, `/api/cart/*`, `/api/auth/me`, `/api/auth/logout`, `/api/payments/orders/{id}` | Usuario autenticado (carrito y pedidos propios) |
 | `/docs`, `/redoc`, `/openapi.json`, `/chat/graph`, `/chat/tools`, `/api/auth/admin/*`, colección `Usuarios` | **Solo administrador** |
 
 - **Registro público**: `POST /api/auth/register` crea siempre rol `user` (nunca se acepta `role` en el payload).

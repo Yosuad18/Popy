@@ -14,13 +14,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.agent.tools import (
     _CART_CHECKOUTS,
-    _CART_STORAGE,
     _ORDER_STORAGE,
     _PAYMENT_LINK_ORDERS,
     _PROCESSED_WOMPI_EVENTS,
-    _cart_fingerprint,
 )
 from app.config import settings
+from app.services import cart as cart_service
 from app.services.permissions import can_access_order, require_user
 from app.services.wompi_mcp import validate_webhook_signature
 
@@ -118,14 +117,13 @@ def _clear_cart_if_paid_order_is_current(order: dict) -> None:
         )
         return
 
-    cart = _CART_STORAGE.get(thread_id) or []
+    cart = cart_service.get_cart(thread_id)
     paid_total_cents = round(float(order.get("total", 0)) * 100)
-    current_total_cents = sum(
-        round(float(i["price"]) * 100) * int(i["quantity"]) for i in cart
-    )
+    current_total_cents = cart_service.get_cart_view(thread_id)["amount_in_cents"]
     if cart and (
         current_total_cents != paid_total_cents
-        or _cart_fingerprint(cart) != _cart_fingerprint(order.get("items", []))
+        or cart_service.fingerprint_items(cart)
+        != cart_service.fingerprint_items(order.get("items", []))
     ):
         logger.info(
             "El carrito cambió tras generar el link del pedido %s; no se vacía",
@@ -133,8 +131,7 @@ def _clear_cart_if_paid_order_is_current(order: dict) -> None:
         )
         return
 
-    _CART_STORAGE.pop(thread_id, None)
-    _CART_CHECKOUTS.pop(thread_id, None)
+    cart_service.clear_cart(thread_id)
     logger.info("Carrito de la sesión %s vaciado tras pago aprobado", thread_id)
 
 

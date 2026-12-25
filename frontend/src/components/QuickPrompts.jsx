@@ -8,12 +8,19 @@ const PROMPTS = [
   { label: '📦 Estado pedido', prompt: '¿Cuál es el estado del pedido ORD-2003?' },
 ];
 
-export default function QuickPrompts({ onSelect, disabled }) {
+export default function QuickPrompts({ onSelect, onOpenCart, disabled }) {
   return (
     <div className="bg-[#fdfaf6] px-4 py-2.5 border-b border-[#ece7e0] flex items-center gap-2 overflow-x-auto chat-scroll">
       <span className="font-display font-semibold text-xs text-[#b0a99b] uppercase tracking-wider shrink-0">
         Prueba rápida
       </span>
+      <button
+        type="button"
+        onClick={onOpenCart}
+        className="chip animate-fade-up bg-emerald-50 border-emerald-200 text-emerald-800 font-semibold"
+      >
+        🛒 Armar pedido
+      </button>
       {PROMPTS.map((item, i) => (
         <button
           key={item.label}

@@ -27,6 +27,7 @@ ROUTE_PERMISSIONS: List[Tuple[str, str, bool]] = [
     ("/api/auth/me", "user", True),
     ("/api/auth/logout", "user", True),
     ("/api/payments", "user", False),
+    ("/api/cart", "user", False),
     ("/chat", "user", False),
     ("/demo", "user", False),
     ("/", "public", True),

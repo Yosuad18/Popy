@@ -6,7 +6,7 @@ const STATUS_CONFIG = {
   offline: { color: 'bg-red-400', text: 'Desconectado', pulse: false },
 };
 
-export default function Header({ health, user, onReset, onLogout }) {
+export default function Header({ health, user, cartCount, onOpenCart, onReset, onLogout }) {
   const [statusKey, setStatusKey] = useState('offline');
 
   useEffect(() => {
@@ -64,6 +64,13 @@ export default function Header({ health, user, onReset, onLogout }) {
               </a>
             </>
           )}
+          <button
+            onClick={onOpenCart}
+            title="Armar pedido con botones"
+            className="header-btn bg-amber-400/90 hover:bg-amber-400 text-[#1a1a2e] font-semibold"
+          >
+            🛒 Pedido{cartCount > 0 ? ` (${cartCount})` : ''}
+          </button>
           <button
             onClick={onReset}
             title="Nueva Conversación"
