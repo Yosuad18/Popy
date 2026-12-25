@@ -18,7 +18,7 @@ const WELCOME_MESSAGE = {
   ],
 };
 
-export function useChat() {
+export function useChat({ onUnauthorized } = {}) {
   const [messages, setMessages] = useState([WELCOME_MESSAGE]);
   const [isStreaming, setIsStreaming] = useState(true);
   const [isTyping, setIsTyping] = useState(false);
@@ -112,6 +112,11 @@ export function useChat() {
           );
         }
       } catch (err) {
+        if (err.status === 401 && onUnauthorized) {
+          setIsTyping(false);
+          onUnauthorized();
+          return;
+        }
         setMessages(prev =>
           prev.map(m =>
             m.id === botId
@@ -129,6 +134,11 @@ export function useChat() {
           )
         );
       } catch (err) {
+        if (err.status === 401 && onUnauthorized) {
+          setIsTyping(false);
+          onUnauthorized();
+          return;
+        }
         setMessages(prev =>
           prev.map(m =>
             m.id === botId
@@ -140,7 +150,7 @@ export function useChat() {
     }
 
     setIsTyping(false);
-  }, [threadId, isStreaming, addMessage]);
+  }, [threadId, isStreaming, addMessage, onUnauthorized]);
 
   const resetConversation = useCallback(async () => {
     const newId = generateThreadId();

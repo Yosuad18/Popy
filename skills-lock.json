@@ -1,23 +1,30 @@
 {
-  "version": 1,
   "skills": {
+    "better-auth-security-best-practices": {
+      "commit": "20c9e88a5c007461a703f1c213572b073196113e",
+      "computedHash": "36e9710eaa13c61c00bec00a4902fdc6ed829e6de13127238ae57494e93c1d9d",
+      "skillPath": "security/SKILL.md",
+      "source": "better-auth/skills",
+      "sourceType": "github"
+    },
     "chroma-cloud": {
-      "source": "chroma-core/agent-skills",
-      "sourceType": "github",
+      "computedHash": "ba4508a2623a33072f9de9bae23fc02042ae4bb3cd8981070d4779011b94a583",
       "skillPath": "skills/chroma-cloud/SKILL.md",
-      "computedHash": "d39c3c427e28adf9671438a20b17774617dc20946f5981e4d1f321699f156891"
+      "source": "chroma-core/agent-skills",
+      "sourceType": "github"
     },
     "frontend-design": {
-      "source": "mager/frontend-design",
-      "sourceType": "github",
+      "computedHash": "0476b9194f58a6e37725b0d7502a5900afa44811c8510ac20c4c6f29aa494b6b",
       "skillPath": "SKILL.md",
-      "computedHash": "12846ce07a406b8159e8b340a7f46ae15e8c0bc9e6dd278d923785de211d4e71"
+      "source": "mager/frontend-design",
+      "sourceType": "github"
     },
     "wompi": {
-      "source": "noxai-co/wompi-skills",
-      "sourceType": "github",
+      "computedHash": "1183d8157d93dec3cc1475e48879bd6d384d339550bb844fdc6614fb73c5a2f3",
       "skillPath": "SKILL.md",
-      "computedHash": "d0ec0437f35d15a09d481036d135e25c919d666a3ea5d759d110b04b493f2b82"
+      "source": "noxai-co/wompi-skills",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }

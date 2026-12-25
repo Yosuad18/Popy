@@ -6,7 +6,7 @@ const STATUS_CONFIG = {
   offline: { color: 'bg-red-400', text: 'Desconectado', pulse: false },
 };
 
-export default function Header({ health, onReset }) {
+export default function Header({ health, user, onReset, onLogout }) {
   const [statusKey, setStatusKey] = useState('offline');
 
   useEffect(() => {
@@ -44,28 +44,45 @@ export default function Header({ health, onReset }) {
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <a
-            href="/chat/graph?format=html"
-            target="_blank"
-            rel="noreferrer"
-            className="header-btn bg-white/15 hover:bg-white/25"
-          >
-            📊 Grafo
-          </a>
-          <a
-            href="/docs"
-            target="_blank"
-            rel="noreferrer"
-            className="header-btn bg-white/15 hover:bg-white/25"
-          >
-            📖 Docs
-          </a>
+          {user?.role === 'admin' && (
+            <>
+              <a
+                href="/chat/graph?format=html"
+                target="_blank"
+                rel="noreferrer"
+                className="header-btn bg-white/15 hover:bg-white/25"
+              >
+                📊 Grafo
+              </a>
+              <a
+                href="/docs"
+                target="_blank"
+                rel="noreferrer"
+                className="header-btn bg-white/15 hover:bg-white/25"
+              >
+                📖 Docs
+              </a>
+            </>
+          )}
           <button
             onClick={onReset}
             title="Nueva Conversación"
             className="header-btn bg-blue-400/80 hover:bg-blue-400"
           >
             🔄 Reiniciar
+          </button>
+          <span
+            title={`Sesión de ${user?.username || 'usuario'}`}
+            className="hidden sm:inline-flex items-center gap-1 rounded-lg bg-white/15 px-2 py-1 text-[11px] font-medium"
+          >
+            {user?.role === 'admin' ? '👑 Admin' : '👤 ' + (user?.username || '')}
+          </span>
+          <button
+            onClick={onLogout}
+            title="Cerrar sesión"
+            className="header-btn bg-white/15 hover:bg-white/25"
+          >
+            🚪 Salir
           </button>
         </div>
       </div>

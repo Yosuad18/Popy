@@ -27,7 +27,9 @@ def _asks_for_full_menu(query: str) -> bool:
 
 
 def get_collection(name: str):
-    """Returns a restaurant collection with local embeddings."""
+    """Returns a restaurant collection with local embeddings (whitelist estricta)."""
+    if name not in COLLECTIONS:
+        raise ValueError("Colección no permitida")
     client = get_chroma_client()
     return client.get_or_create_collection(
         name=name,
@@ -43,7 +45,9 @@ def _query_collection(name: str, query: str, where: dict | None = None) -> list[
         "n_results": N_RESULTS_PER_COLLECTION,
         "include": ["documents", "metadatas", "distances"],
     }
-    if where:
+    if where is not None:
+        if not isinstance(where, dict):
+            raise ValueError("El filtro where debe ser un diccionario tipado")
         kwargs["where"] = where
     results = collection.query(**kwargs)
 
@@ -56,13 +60,16 @@ def _query_collection(name: str, query: str, where: dict | None = None) -> list[
     ]
 
 
-def _collect_hits(query: str) -> list[dict]:
-    """Consulta las 4 colecciones; descuentos solo con vigencia actual (filtro en Python)."""
+def _collect_hits(query: str, role: str = "user") -> list[dict]:
+    """Consulta las colecciones permitidas para el rol; descuentos vigentes en Python."""
     today = today_iso()
     all_hits: list[dict] = []
     full_menu_requested = _asks_for_full_menu(query)
 
     for name in COLLECTIONS.keys():
+        # Validación explícita: la colección Usuarios (PII) solo para administrador
+        if role != "admin" and name == "Usuarios":
+            continue
         if name == "Menu" and full_menu_requested:
             collection = get_collection(name)
             results = collection.get(include=["documents", "metadatas"])
@@ -102,11 +109,13 @@ def _collect_hits(query: str) -> list[dict]:
 
 
 def get_menu_item_by_id(item_id: int) -> str:
-    """Busca un plato/bebida del menú por su item_id."""
+    """Busca un plato/bebida del menú por su item_id (entero validado)."""
+    if not isinstance(item_id, int) or isinstance(item_id, bool) or item_id < 1 or item_id > 10000:
+        return "Número de plato no válido."
     try:
         collection = get_collection("Menu")
         results = collection.get(
-            where={"item_id": item_id},
+            where={"item_id": int(item_id)},
             limit=1,
             include=["documents"],
         )
@@ -128,8 +137,10 @@ def _extract_item_id(query: str) -> int | None:
     return None
 
 
-def ask_popy_bot(query: str) -> str:
-    """Consulta semántica a las colecciones de Chroma local y responde con el LLM."""
+def ask_popy_bot(query: str, role: str = "user") -> str:
+    """Consulta semántica a las colecciones permitidas para el rol y responde con el LLM."""
+    if role not in ("user", "admin"):
+        return "Rol no autorizado para consultar la base de datos."
     item_id = _extract_item_id(query)
     if item_id is not None:
         try:
@@ -143,7 +154,7 @@ def ask_popy_bot(query: str) -> str:
         except Exception:
             pass
 
-    hits = _collect_hits(query)
+    hits = _collect_hits(query, role=role)
     if not hits:
         return "No se encontraron coincidencias en el menú, usuarios, pedidos o descuentos."
 

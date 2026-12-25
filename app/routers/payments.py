@@ -10,7 +10,7 @@ import logging
 import re
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.agent.tools import (
     _CART_CHECKOUTS,
@@ -21,6 +21,7 @@ from app.agent.tools import (
     _cart_fingerprint,
 )
 from app.config import settings
+from app.services.permissions import can_access_order, require_user
 from app.services.wompi_mcp import validate_webhook_signature
 
 logger = logging.getLogger(__name__)
@@ -173,9 +174,15 @@ async def wompi_webhook(request: Request):
 
 
 @router.get("/orders/{order_id}")
-async def get_payment_order(order_id: str):
-    """Consulta el estado de pago de un pedido (útil para depuración)."""
-    order = _ORDER_STORAGE.get(order_id.strip().upper())
+async def get_payment_order(
+    order_id: str,
+    user: dict = Depends(require_user),
+):
+    """Consulta el estado de pago de un pedido propio (el admin puede ver todos)."""
+    oid = re.sub(r"[^A-Za-z0-9_-]", "", order_id)[:48].upper()
+    order = _ORDER_STORAGE.get(oid)
     if not order:
         raise HTTPException(status_code=404, detail="Pedido no encontrado")
+    if not can_access_order(user, order):
+        raise HTTPException(status_code=403, detail="No tienes permiso para este pedido")
     return order

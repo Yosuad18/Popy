@@ -14,10 +14,14 @@ from langchain_core.runnables import RunnableConfig
 # Importamos la función RAG multi-colección de Chroma Cloud
 from app.rag.retriever import ask_popy_bot
 from app.config import settings
+from app.services.permissions import can_access_order
 from app.services.wompi_mcp import create_payment_link
 
 # Almacén de carritos en memoria, keyed por thread_id/sesión
 _CART_STORAGE: Dict[str, List[dict]] = {}
+
+# Propietario de cada hilo (thread_id -> user_id), evita secuestro de carritos
+_THREAD_OWNERS: Dict[str, int] = {}
 
 # Almacén de pedidos en memoria, keyed por order_id
 _ORDER_STORAGE: Dict[str, dict] = {}
@@ -37,6 +41,51 @@ _CART_GUIDANCE = (
     "¿Todo listo? Dime «pagar total» para generar el pago, "
     "o dime qué sumar o quitar antes."
 )
+
+_ROLES_PERMITIDOS = ("user", "admin")
+_PII_PATTERN = re.compile(
+    r"\b(usuario|usuarios|cc|c[eé]dula|identificaci[oó]n|apellido|g[eé]nero|edad)\b",
+    re.IGNORECASE,
+)
+
+
+def ensure_thread_owner(thread_id: str, user_id: int) -> bool:
+    """Valida con if/elif que el hilo pertenezca al usuario autenticado."""
+    if not thread_id or len(thread_id) > 64:
+        return False
+    elif thread_id not in _THREAD_OWNERS:
+        _THREAD_OWNERS[thread_id] = user_id
+        return True
+    elif _THREAD_OWNERS[thread_id] != user_id:
+        return False
+    else:
+        return True
+
+
+def _actor_from_config(config: RunnableConfig) -> dict:
+    conf = config.get("configurable", {}) if config else {}
+    return {
+        "id": conf.get("user_id"),
+        "role": conf.get("role", "user"),
+    }
+
+
+def _check_tool_permissions(config: RunnableConfig, require_admin: bool = False) -> Optional[str]:
+    """Validación explícita de rol dentro del agente (defensa en profundidad)."""
+    actor = _actor_from_config(config)
+    role = actor["role"]
+    if role not in _ROLES_PERMITIDOS:
+        return "Rol no autorizado para ejecutar esta herramienta."
+    elif require_admin and role != "admin":
+        return "Esta información está restringida al administrador."
+    else:
+        return None
+
+
+def _clean_product_name(product_name: str, max_len: int = 100) -> str:
+    """Normaliza y limita textos de herramientas para evitar entradas maliciosas."""
+    cleaned = re.sub(r"[\x00-\x1f\x7f]", "", str(product_name or "")).strip()
+    return cleaned[:max_len]
 
 
 def _run_async(coro):
@@ -194,7 +243,7 @@ def _lookup_product_price(product_name: str) -> Optional[float]:
     return None
 
 
-def _create_order(thread_id: str, cart: List[dict]) -> dict:
+def _create_order(thread_id: str, cart: List[dict], user_id: Optional[int] = None) -> dict:
     """Registra un pedido con el total exacto del carrito, sin vaciarlo."""
     global _ORDER_COUNTER
     total = _cart_total(cart)
@@ -211,12 +260,13 @@ def _create_order(thread_id: str, cart: List[dict]) -> dict:
         "wompi_status": None,
         "transaction_id": None,
         "thread_id": thread_id,
+        "user_id": user_id,
     }
     _ORDER_STORAGE[order_id] = order
     return order
 
 
-def _ensure_cart_checkout(thread_id: str, cart: List[dict]):
+def _ensure_cart_checkout(thread_id: str, cart: List[dict], user_id: Optional[int] = None):
     """Devuelve (pedido, url) para el total exacto del carrito.
 
     Reutiliza el link vigente si el carrito no cambió; si cambió, crea uno nuevo vía MCP.
@@ -238,7 +288,7 @@ def _ensure_cart_checkout(thread_id: str, cart: List[dict]):
         if order and order.get("wompi_status") != "APPROVED":
             return order, cached["payment_url"]
 
-    order = _create_order(thread_id, cart)
+    order = _create_order(thread_id, cart, user_id)
     payment_url = _generate_checkout(order)
     if not order.get("payment_url"):
         return None, payment_url
@@ -254,15 +304,24 @@ def _ensure_cart_checkout(thread_id: str, cart: List[dict]):
 
 
 @tool
-def search_catalog(query: str) -> str:
-    """Busca en la base de datos vectorial de Popy: menú (comida, bebidas, precios), usuarios (CC, nombres, edad, género), pedidos (detalle, cantidades, total, estado) y descuentos vigentes.
-    Ejemplos: 'bandeja paisa', 'precio del ajiaco', 'plato 3', 'pedido ORD-2001', 'descuento de estudiantes', 'usuario Carlos'."""
-    q = query.strip()
+def search_catalog(query: str, config: RunnableConfig) -> str:
+    """Busca en la base de datos vectorial de Popy: menú (comida, bebidas, precios), pedidos (detalle, cantidades, total, estado) y descuentos vigentes.
+    Los datos personales de usuarios (CC, nombres, edad, género) solo están disponibles para el administrador.
+    Ejemplos: 'bandeja paisa', 'precio del ajiaco', 'plato 3', 'pedido ORD-2001', 'descuento de estudiantes'."""
+    denial = _check_tool_permissions(config)
+    if denial:
+        return denial
+
+    q = _clean_product_name(query, max_len=400)
     if not q:
         return "Por favor especifica qué deseas buscar en la base de datos."
 
-    # Consulta semántica directa a Chroma Cloud
-    return ask_popy_bot(q)
+    # Validación explícita de permisos sobre datos personales
+    actor = _actor_from_config(config)
+    if actor["role"] != "admin" and _PII_PATTERN.search(q):
+        return "La consulta de datos personales de usuarios está restringida al administrador."
+
+    return ask_popy_bot(q, role=actor["role"])
 
 
 @tool
@@ -273,10 +332,15 @@ def add_to_cart(product_name: str, quantity: int, config: RunnableConfig, price:
         quantity: Cantidad de unidades a añadir (debe ser >= 1).
         price: Precio unitario en COP. Si se omite, se consulta en el menú de ChromaDB.
     """
-    if quantity < 1:
-        return "La cantidad debe ser al menos 1."
+    denial = _check_tool_permissions(config)
+    if denial:
+        return denial
+    if quantity < 1 or quantity > 99:
+        return "La cantidad debe estar entre 1 y 99."
 
-    name = product_name.strip()
+    name = _clean_product_name(product_name)
+    if not name:
+        return "Indica el nombre del producto."
     if price is None:
         price = _lookup_product_price(name)
         if price is None:
@@ -284,8 +348,8 @@ def add_to_cart(product_name: str, quantity: int, config: RunnableConfig, price:
                 f"No encontré el precio de '{name}' en el menú. "
                 "Dime el precio unitario o elige un producto de la carta."
             )
-    if price <= 0:
-        return "El precio unitario debe ser mayor a 0."
+    if price <= 0 or price > 100_000_000:
+        return "El precio unitario debe ser mayor a 0 y dentro de un rango válido."
 
     thread_id = config.get("configurable", {}).get("thread_id", "default")
     cart = _get_cart(thread_id)
@@ -312,6 +376,9 @@ def view_cart(config: RunnableConfig) -> str:
     """Muestra el contenido actual del carrito y el total exacto a pagar, con las instrucciones para editarlo o pagarlo.
     Úsala cuando el usuario pida 'mi carrito', 'ver carrito', 'cuánto debo' o 'el total'.
     Esta herramienta NO genera el enlace de pago: para eso usa pay_cart_total."""
+    denial = _check_tool_permissions(config)
+    if denial:
+        return denial
     thread_id = config.get("configurable", {}).get("thread_id", "default")
     return _format_cart(_get_cart(thread_id))
 
@@ -323,12 +390,15 @@ def remove_from_cart(product_name: str, config: RunnableConfig, quantity: Option
         product_name: Nombre del producto a quitar.
         quantity: Unidades a quitar. Si se omite o es mayor a la cantidad actual, se elimina el producto completo.
     """
-    if quantity is not None and quantity < 1:
-        return "La cantidad a quitar debe ser al menos 1."
+    denial = _check_tool_permissions(config)
+    if denial:
+        return denial
+    if quantity is not None and (quantity < 1 or quantity > 99):
+        return "La cantidad a quitar debe estar entre 1 y 99."
 
     thread_id = config.get("configurable", {}).get("thread_id", "default")
     cart = _get_cart(thread_id)
-    item = _find_cart_item(cart, product_name)
+    item = _find_cart_item(cart, _clean_product_name(product_name))
     if not item:
         return f"El producto '{product_name}' no está en tu carrito."
 
@@ -350,12 +420,15 @@ def update_cart_quantity(product_name: str, quantity: int, config: RunnableConfi
         product_name: Nombre del producto.
         quantity: Cantidad total deseada. Si es 0, elimina el producto del carrito.
     """
-    if quantity < 0:
-        return "La cantidad no puede ser negativa."
+    denial = _check_tool_permissions(config)
+    if denial:
+        return denial
+    if quantity < 0 or quantity > 99:
+        return "La cantidad debe estar entre 0 y 99."
 
     thread_id = config.get("configurable", {}).get("thread_id", "default")
     cart = _get_cart(thread_id)
-    item = _find_cart_item(cart, product_name)
+    item = _find_cart_item(cart, _clean_product_name(product_name))
     if not item:
         return f"El producto '{product_name}' no está en tu carrito."
 
@@ -376,9 +449,13 @@ def pay_cart_total(config: RunnableConfig) -> str:
     """Genera (o reutiliza) el enlace de Wompi para pagar el total exacto del carrito.
     Úsala cuando el usuario diga 'pagar total', 'pagar el total', 'pagar mi carrito' o 'generar el cobro'.
     No vacía el carrito: este se vacía cuando Wompi confirma el pago."""
+    denial = _check_tool_permissions(config)
+    if denial:
+        return denial
     thread_id = config.get("configurable", {}).get("thread_id", "default")
     cart = _get_cart(thread_id)
-    order, result = _ensure_cart_checkout(thread_id, cart)
+    actor = _actor_from_config(config)
+    order, result = _ensure_cart_checkout(thread_id, cart, actor["id"])
     if order is None:
         return f"⚠️ {result}"
 
@@ -392,9 +469,13 @@ def pay_cart_total(config: RunnableConfig) -> str:
 def place_order(config: RunnableConfig) -> str:
     """Registra el pedido del carrito y genera el cobro en Wompi por el total exacto.
     El carrito permanece editable hasta que Wompi confirme el pago."""
+    denial = _check_tool_permissions(config)
+    if denial:
+        return denial
     thread_id = config.get("configurable", {}).get("thread_id", "default")
     cart = _get_cart(thread_id)
-    order, result = _ensure_cart_checkout(thread_id, cart)
+    actor = _actor_from_config(config)
+    order, result = _ensure_cart_checkout(thread_id, cart, actor["id"])
     if order is None:
         return f"⚠️ {result}"
 
@@ -405,12 +486,17 @@ def place_order(config: RunnableConfig) -> str:
 
 
 @tool
-def pay_with_wompi(order_id: str) -> str:
+def pay_with_wompi(order_id: str, config: RunnableConfig) -> str:
     """Genera o vuelve a enviar el enlace de pago de Wompi para un pedido existente."""
-    oid = order_id.strip().upper()
+    denial = _check_tool_permissions(config)
+    if denial:
+        return denial
+    oid = _clean_product_name(order_id, max_len=48).upper()
     order = _ORDER_STORAGE.get(oid)
     if not order:
         return f"No encontré el pedido {oid}."
+    if not can_access_order(_actor_from_config(config), order):
+        return "No tienes permiso para acceder a este pedido."
 
     if order.get("wompi_status") == "APPROVED":
         return f"El pedido {oid} ya está pagado (APPROVED)."
@@ -425,12 +511,18 @@ def pay_with_wompi(order_id: str) -> str:
 
 
 @tool
-def get_order_status(order_id: str) -> str:
+def get_order_status(order_id: str, config: RunnableConfig) -> str:
     """Consulta el estado de un pedido por su número de orden (ej. ORD-2001).
     Busca primero en los pedidos de la sesión actual y luego en la base de datos de Chroma."""
-    oid = order_id.strip().upper()
+    denial = _check_tool_permissions(config)
+    if denial:
+        return denial
+    actor = _actor_from_config(config)
+    oid = _clean_product_name(order_id, max_len=48).upper()
     order = _ORDER_STORAGE.get(oid)
     if order:
+        if not can_access_order(actor, order):
+            return "No tienes permiso para consultar este pedido."
         lines = [
             f"📦 Pedido {order['order_id']}",
             f"   Estado: {order['status']}",
@@ -445,8 +537,11 @@ def get_order_status(order_id: str) -> str:
             lines.append(f"    - {item['name']} x {item['quantity']}")
         return "\n".join(lines)
 
-    # Fallback: buscar en la colección Pedidos de Chroma Cloud
-    return ask_popy_bot(f"pedido {oid}: detalle, cantidades, precio total y estado")
+    # Fallback: buscar en la colección Pedidos de Chroma Cloud (con rol del usuario)
+    return ask_popy_bot(
+        f"pedido {oid}: detalle, cantidades, precio total y estado",
+        role=actor["role"],
+    )
 
 
 # Lista completa de herramientas exportadas para LangGraph

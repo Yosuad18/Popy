@@ -1,29 +1,64 @@
+export class ApiError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
 async function parseResponse(response) {
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    throw new Error(body?.detail || `Error de API (${response.status})`);
+    throw new ApiError(response.status, body?.detail || `Error de API (${response.status})`);
   }
 
   return response.json();
 }
 
+function authFetch(path, options = {}) {
+  return fetch(path, {
+    credentials: 'include',
+    ...options,
+  });
+}
+
 export async function checkHealth() {
-  const response = await fetch('/health');
-  return parseResponse(response);
+  return parseResponse(await authFetch('/health'));
+}
+
+export async function getMe() {
+  return parseResponse(await authFetch('/api/auth/me'));
+}
+
+export async function login(username, password) {
+  return parseResponse(await authFetch('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  }));
+}
+
+export async function register(username, password) {
+  return parseResponse(await authFetch('/api/auth/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  }));
+}
+
+export async function logout() {
+  return parseResponse(await authFetch('/api/auth/logout', { method: 'POST' }));
 }
 
 export async function sendMessage(message, threadId) {
-  const response = await fetch('/chat', {
+  return parseResponse(await authFetch('/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ message, thread_id: threadId }),
-  });
-
-  return parseResponse(response);
+  }));
 }
 
 export async function streamMessage(message, threadId, onEvent) {
-  const response = await fetch('/chat/stream', {
+  const response = await authFetch('/chat/stream', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ message, thread_id: threadId }),
@@ -31,7 +66,7 @@ export async function streamMessage(message, threadId, onEvent) {
 
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    throw new Error(body?.detail || `Error de API (${response.status})`);
+    throw new ApiError(response.status, body?.detail || `Error de API (${response.status})`);
   }
   if (!response.body) {
     throw new Error('El navegador no puede leer la respuesta SSE.');

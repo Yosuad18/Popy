@@ -212,3 +212,49 @@ El inspector de ngrok (`http://127.0.0.1:4040`) muestra los eventos recibidos.
 > devuelven ese mismo enlace en lugar de crear uno nuevo por MCP. Úsalo solo en Sandbox: el
 > monto del checkout queda fijo y un link `single_use` deja de servir tras el primer pago.
 > Déjalo vacío para cobrar el total real de cada carrito.
+
+---
+
+## 🔐 Autenticación y seguridad (MySQL + bcrypt)
+
+La app usa **MySQL** para usuarios, sesiones, auditoría y límites de intentos; **bcrypt**
+(`rounds=12`) para contraseñas y cookies `HttpOnly` + `SameSite=Lax` (Secure en producción).
+Las reglas de permisos se validan con bucles `for` y bloques `if/elif/else` en
+`app/services/permissions.py`, `app/middleware/auth_middleware.py` y las herramientas del agente.
+
+### Puesta en marcha
+```powershell
+# 1. Genera el secreto y el hash del administrador ÚNICO (solo una vez)
+.\.venv\Scripts\python.exe -m app.cli generate-secret
+.\.venv\Scripts\python.exe -m app.cli hash-password
+
+# 2. Añade a .env (gitignored):
+#    AUTH_SECRET=<secreto generado>
+#    ADMIN_USERNAME=admin
+#    ADMIN_PASSWORD_HASH=<hash bcrypt generado>
+#    MYSQL_USER=<usuario con permisos sobre popy_auth>
+#    MYSQL_PASSWORD=<contraseña>
+
+# 3. Arranca: la BD y las tablas se crean automáticamente, junto con el admin único
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+También puedes ejecutar `.\.venv\Scripts\python.exe -m app.cli init-db` para inicializar
+la base sin arrancar el servidor. Consulta `docs/mysql_setup.sql` para crear un usuario
+de app con privilegios mínimos.
+
+### Política de acceso
+| Ruta | Acceso |
+|---|---|
+| `/health`, `/api/auth/login`, `/api/auth/register`, `/`, `/static/*` | Público |
+| `/api/payments/webhook` | Público (validado por firma de Wompi; imprescindible para ngrok) |
+| `/demo`, `/chat`, `/chat/stream`, `/api/auth/me`, `/api/auth/logout`, `/api/payments/orders/{id}` | Usuario autenticado (pedidos propios) |
+| `/docs`, `/redoc`, `/openapi.json`, `/chat/graph`, `/chat/tools`, `/api/auth/admin/*`, colección `Usuarios` | **Solo administrador** |
+
+- **Registro público**: `POST /api/auth/register` crea siempre rol `user` (nunca se acepta `role` en el payload).
+- **Un solo administrador**: columna generada `admin_slot` con índice `UNIQUE` en MySQL impide
+  que exista un segundo admin incluso por acceso directo a la tabla.
+- **IP**: se registra en `audit_logs` y se aplica rate limit de 5 intentos fallidos / 60 s por IP
+  (sin bloqueo por IP). La cabecera `X-Forwarded-For` solo se considera si `TRUST_PROXY=true`.
+- **Anti-inyección SQL**: todas las consultas usan placeholders `%s` de PyMySQL; el agente
+  nunca construye SQL y sus argumentos se validan (rangos, longitud, colecciones en whitelist).
+- **Auditoría**: `GET /api/auth/admin/audit?limit=100` muestra accesos denegados, logins y altas.

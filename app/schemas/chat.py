@@ -12,14 +12,13 @@ class ChatMessage(BaseModel):
 
 class ChatRequest(BaseModel):
     """Request payload for sending a chat message."""
-    message: str = Field(..., min_length=1, description="The user's prompt or question")
-    thread_id: Optional[str] = Field(
-        default=None,
-        description="Optional session/thread identifier for multi-turn conversational memory"
+    message: str = Field(
+        ..., min_length=1, max_length=4000,
+        description="The user's prompt or question"
     )
-    system_prompt: Optional[str] = Field(
-        default=None,
-        description="Optional custom system prompt to steer chatbot behavior"
+    thread_id: Optional[str] = Field(
+        default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]{1,64}$",
+        description="Optional session/thread identifier for multi-turn conversational memory"
     )
 
 
